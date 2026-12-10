@@ -18,6 +18,7 @@ services:
       CHAT_MIN_SCORE: ${CHAT_MIN_SCORE:-0.45}
     volumes:
       - ./data:/app/data
+      - chroma-data:/app/data/chroma
       - huggingface-cache:/root/.cache/huggingface
     expose:
       - "8000"
@@ -49,5 +50,6 @@ services:
       - "11434"
 
 volumes:
+  chroma-data:
   huggingface-cache:
   ollama-models:

@@ -1,0 +1,1723 @@
+openapi: 3.0.3
+
+info:
+  title: 운동 영상 의미 검색 API
+  version: 1.1.0
+  description: |
+    운동 영상 자막을 기반으로 의미 검색을 제공하는 API입니다.
+    이메일·소셜 인증, 검색 기록, 즐겨찾기와 운영자용 영상 등록 기능을 포함합니다.
+
+servers:
+  - url: http://localhost:8080
+    description: 로컬 개발 서버
+
+tags:
+  - name: System
+    description: 서버 상태 및 보안 토큰 관리
+  - name: Search
+    description: 자막 기반 의미 검색
+  - name: Admin Auth
+    description: 운영자 인증
+  - name: Admin Videos
+    description: 운영자 영상 및 작업 관리
+  - name: Email Auth
+    description: 이메일 회원가입·로그인·비밀번호 재설정
+  - name: Social Auth
+    description: 사용자 소셜 인증
+  - name: Users
+    description: 사용자 계정 관리
+  - name: Search History
+    description: 최근 검색어 관리
+  - name: Favorites
+    description: 즐겨찾기 관리
+
+paths:
+  /api/health:
+    get:
+      tags: [System]
+      summary: API 서버 상태 확인
+      operationId: getHealth
+      responses:
+        '200':
+          description: 서버가 정상적으로 응답함
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+
+  /api/security/csrf:
+    get:
+      tags: [System]
+      summary: CSRF 토큰 발급
+      operationId: issueCsrfToken
+      responses:
+        '200':
+          description: CSRF 토큰 발급 성공
+          headers:
+            Set-Cookie:
+              description: 프론트엔드에서 읽을 수 있는 CSRF 쿠키
+              schema:
+                type: string
+              example: XSRF-TOKEN=csrf-token; Secure; SameSite=Lax
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CsrfTokenResponse'
+
+  /api/search:
+    post:
+      tags: [Search]
+      summary: 자연어 영상 검색
+      description: |
+        검색어를 SentenceTransformer로 임베딩하고 ChromaDB에서 의미가
+        유사한 자막 구간을 조회합니다.
+
+        로그인 사용자의 검색어는 최근 검색 기록에 자동 저장됩니다.
+      operationId: searchVideos
+      security:
+        - csrfHeader: []
+        - cookieAuth: []
+          csrfHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SearchRequest'
+      responses:
+        '200':
+          description: 검색 성공
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SearchResponse'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/auth/login:
+    post:
+      tags: [Admin Auth]
+      summary: 운영자 로그인
+      operationId: loginAdmin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminLoginRequest'
+      responses:
+        '200':
+          description: 운영자 로그인 성공
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminTokenResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
+  /api/auth/me:
+    get:
+      tags: [Admin Auth]
+      summary: 현재 운영자 정보 조회
+      operationId: getCurrentAdmin
+      security:
+        - adminBearerAuth: []
+      responses:
+        '200':
+          description: 운영자 정보 조회 성공
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/auth/logout:
+    post:
+      tags: [Admin Auth]
+      summary: 운영자 로그아웃
+      operationId: logoutAdmin
+      security:
+        - adminBearerAuth: []
+      responses:
+        '204':
+          description: 운영자 세션 삭제 완료
+
+  /api/videos:
+    get:
+      tags: [Admin Videos]
+      summary: 등록 영상 목록 조회
+      operationId: getAdminVideos
+      security:
+        - adminBearerAuth: []
+      responses:
+        '200':
+          description: 등록 영상 목록 조회 성공
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminVideoListResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+    post:
+      tags: [Admin Videos]
+      summary: 단일 영상 등록
+      operationId: createVideo
+      security:
+        - adminBearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SingleVideoCreateRequest'
+      responses:
+        '202':
+          description: 영상 처리 작업 생성 완료
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JobAcceptedResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /api/videos/batch:
+    post:
+      tags: [Admin Videos]
+      summary: 다중 영상 등록
+      operationId: createVideoBatch
+      security:
+        - adminBearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BatchVideoCreateRequest'
+      responses:
+        '202':
+          description: 일괄 처리 작업 생성 완료
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BatchJobAcceptedResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /api/playlists:
+    post:
+      tags: [Admin Videos]
+      summary: YouTube 재생목록 등록
+      operationId: createPlaylist
+      security:
+        - adminBearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PlaylistCreateRequest'
+      responses:
+        '202':
+          description: 재생목록 처리 작업 생성 완료
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlaylistJobAcceptedResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /api/jobs/{video_id}:
+    get:
+      tags: [Admin Videos]
+      summary: 단일 영상 작업 상태 조회
+      operationId: getSingleVideoJob
+      security:
+        - adminBearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/VideoIdPath'
+      responses:
+        '200':
+          description: 작업 상태 조회 성공
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SingleJobResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/import-jobs/{job_id}:
+    get:
+      tags: [Admin Videos]
+      summary: 일괄 등록 작업 상태 조회
+      operationId: getImportJob
+      security:
+        - adminBearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/JobIdPath'
+      responses:
+        '200':
+          description: 일괄 작업 상태 조회 성공
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProgressJobResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/playlist-jobs/{playlist_id}:
+    get:
+      tags: [Admin Videos]
+      summary: 재생목록 작업 상태 조회
+      operationId: getPlaylistJob
+      security:
+        - adminBearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/PlaylistIdPath'
+      responses:
+        '200':
+          description: 재생목록 작업 상태 조회 성공
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlaylistProgressJobResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/videos/{video_id}:
+    delete:
+      tags: [Admin Videos]
+      summary: 영상 검색 데이터 삭제
+      description: |
+        해당 영상의 ChromaDB 자막 청크와 임베딩을 검색 대상에서 삭제합니다.
+      operationId: deleteVideoSearchData
+      security:
+        - adminBearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/VideoIdPath'
+      responses:
+        '204':
+          description: 영상 검색 데이터 삭제 성공
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /api/auth/email/send-code:
+    post:
+      tags: [Email Auth]
+      summary: 이메일 인증 코드 발송
+      operationId: sendEmailVerificationCode
+      security:
+        - csrfHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EmailCodeSendRequest'
+      responses:
+        '202':
+          description: 인증 메일 요청 접수 완료
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EmailCodeSendResponse'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+
+  /api/auth/email/verify-code:
+    post:
+      tags: [Email Auth]
+      summary: 이메일 인증 코드 확인
+      operationId: verifyEmailCode
+      security:
+        - csrfHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EmailCodeVerifyRequest'
+      responses:
+        '200':
+          description: 인증 코드 확인 성공
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EmailCodeVerifyResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '410':
+          $ref: '#/components/responses/Gone'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /api/auth/email/signup:
+    post:
+      tags: [Email Auth]
+      summary: 이메일 회원가입
+      operationId: signupWithEmail
+      security:
+        - csrfHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EmailSignupRequest'
+      responses:
+        '201':
+          description: 이메일 회원가입 성공
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserResponse'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '410':
+          $ref: '#/components/responses/Gone'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /api/auth/email/login:
+    post:
+      tags: [Email Auth]
+      summary: 이메일 로그인
+      operationId: loginWithEmail
+      security:
+        - csrfHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EmailLoginRequest'
+      responses:
+        '200':
+          description: 이메일 로그인 성공
+          headers:
+            Set-Cookie:
+              description: 사용자 Access Token 쿠키
+              schema:
+                type: string
+              example: access_token=jwt-token; HttpOnly; Secure; SameSite=Lax; Max-Age=1800
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EmailLoginResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /api/auth/email/logout:
+    post:
+      tags: [Email Auth]
+      summary: 이메일 사용자 로그아웃
+      operationId: logoutEmailUser
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+      responses:
+        '204':
+          description: 인증 쿠키 만료 완료
+          headers:
+            Set-Cookie:
+              schema:
+                type: string
+              example: access_token=; Max-Age=0; HttpOnly; Secure; SameSite=Lax
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/auth/password/reset:
+    post:
+      tags: [Email Auth]
+      summary: 비밀번호 재설정
+      operationId: resetPassword
+      security:
+        - csrfHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PasswordResetRequest'
+      responses:
+        '204':
+          description: 비밀번호 재설정 성공
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '410':
+          $ref: '#/components/responses/Gone'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /api/auth/social/{provider}:
+    get:
+      tags: [Social Auth]
+      summary: 소셜 로그인 요청
+      operationId: requestSocialLogin
+      parameters:
+        - $ref: '#/components/parameters/ProviderPath'
+      responses:
+        '302':
+          description: 소셜 공급자 로그인 페이지로 이동
+          headers:
+            Location:
+              schema:
+                type: string
+                format: uri
+            Set-Cookie:
+              schema:
+                type: string
+              example: oauth_state=random-state; HttpOnly; Secure; SameSite=Lax
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
+  /api/auth/social/{provider}/callback:
+    get:
+      tags: [Social Auth]
+      summary: 소셜 로그인 콜백
+      operationId: socialLoginCallback
+      parameters:
+        - $ref: '#/components/parameters/ProviderPath'
+        - name: code
+          in: query
+          required: true
+          description: 소셜 공급자가 발급한 인가 코드
+          schema:
+            type: string
+        - name: state
+          in: query
+          required: true
+          description: 로그인 요청 시 생성한 CSRF 방지 상태값
+          schema:
+            type: string
+      responses:
+        '302':
+          description: 인증 쿠키를 설정하고 메인 페이지로 이동
+          headers:
+            Location:
+              schema:
+                type: string
+                format: uri
+            Set-Cookie:
+              schema:
+                type: string
+              example: access_token=jwt-token; HttpOnly; Secure; SameSite=Lax; Max-Age=1800
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+
+  /api/auth/social/logout:
+    post:
+      tags: [Social Auth]
+      summary: 소셜 사용자 로그아웃
+      operationId: logoutSocialUser
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+      responses:
+        '204':
+          description: 인증 쿠키 만료 완료
+          headers:
+            Set-Cookie:
+              schema:
+                type: string
+              example: access_token=; Max-Age=0; HttpOnly; Secure; SameSite=Lax
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/users/me:
+    get:
+      tags: [Users]
+      summary: 현재 사용자 정보 조회
+      operationId: getCurrentUser
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: 사용자 정보 조회 성공
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+    delete:
+      tags: [Users]
+      summary: 회원 탈퇴
+      operationId: deleteCurrentUser
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+      responses:
+        '204':
+          description: 회원 탈퇴 성공
+          headers:
+            Set-Cookie:
+              schema:
+                type: string
+              example: access_token=; Max-Age=0; HttpOnly; Secure; SameSite=Lax
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/search-history:
+    get:
+      tags: [Search History]
+      summary: 최근 검색어 조회
+      operationId: getSearchHistory
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/HistoryLimitQuery'
+      responses:
+        '200':
+          description: 최근 검색어 조회 성공
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SearchHistoryResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+    delete:
+      tags: [Search History]
+      summary: 최근 검색어 전체 삭제
+      operationId: deleteAllSearchHistory
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+      responses:
+        '204':
+          description: 현재 사용자의 검색 기록 전체 삭제 성공
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/search-history/{history_id}:
+    delete:
+      tags: [Search History]
+      summary: 최근 검색어 개별 삭제
+      operationId: deleteSearchHistoryItem
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+      parameters:
+        - $ref: '#/components/parameters/HistoryIdPath'
+      responses:
+        '204':
+          description: 검색 기록 삭제 성공
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/favorites:
+    get:
+      tags: [Favorites]
+      summary: 즐겨찾기 목록 조회
+      operationId: getFavorites
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/PageQuery'
+        - $ref: '#/components/parameters/SizeQuery'
+      responses:
+        '200':
+          description: 즐겨찾기 목록 조회 성공
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FavoriteListResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+    post:
+      tags: [Favorites]
+      summary: 영상 즐겨찾기 등록
+      operationId: createFavorite
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FavoriteCreateRequest'
+      responses:
+        '201':
+          description: 즐겨찾기 등록 성공
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FavoriteCreatedResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /api/favorites/{video_pk}:
+    delete:
+      tags: [Favorites]
+      summary: 영상 즐겨찾기 삭제
+      operationId: deleteFavorite
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+      parameters:
+        - $ref: '#/components/parameters/VideoPkPath'
+      responses:
+        '204':
+          description: 즐겨찾기 삭제 성공
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+components:
+  securitySchemes:
+    adminBearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: Opaque
+      description: 운영자 로그인 후 발급되는 Bearer 세션 토큰
+
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: access_token
+      description: 이메일 또는 소셜 로그인 성공 후 발급되는 HttpOnly JWT 쿠키
+
+    csrfHeader:
+      type: apiKey
+      in: header
+      name: X-XSRF-TOKEN
+      description: XSRF-TOKEN 쿠키와 동일한 값을 전달하는 CSRF 방어 헤더
+
+  parameters:
+    VideoIdPath:
+      name: video_id
+      in: path
+      required: true
+      description: YouTube 영상 식별자
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 20
+      example: abc123XYZ89
+
+    VideoPkPath:
+      name: video_pk
+      in: path
+      required: true
+      description: 관계형 DB의 영상 기본키
+      schema:
+        type: integer
+        format: int64
+        minimum: 1
+      example: 15
+
+    JobIdPath:
+      name: job_id
+      in: path
+      required: true
+      schema:
+        type: string
+      example: job_20260819_001
+
+    PlaylistIdPath:
+      name: playlist_id
+      in: path
+      required: true
+      schema:
+        type: string
+      example: PL123456789
+
+    ProviderPath:
+      name: provider
+      in: path
+      required: true
+      schema:
+        type: string
+        enum: [kakao, naver, google]
+
+    HistoryIdPath:
+      name: history_id
+      in: path
+      required: true
+      schema:
+        type: integer
+        format: int64
+        minimum: 1
+      example: 10
+
+    HistoryLimitQuery:
+      name: limit
+      in: query
+      required: false
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+
+    PageQuery:
+      name: page
+      in: query
+      required: false
+      schema:
+        type: integer
+        minimum: 0
+        default: 0
+
+    SizeQuery:
+      name: size
+      in: query
+      required: false
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+
+  responses:
+    BadRequest:
+      description: 요청 형식 또는 값이 올바르지 않음
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
+    Unauthorized:
+      description: 인증 정보가 없거나 유효하지 않음
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
+    Forbidden:
+      description: 권한이 없거나 CSRF 검증에 실패함
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
+    NotFound:
+      description: 요청한 리소스를 찾을 수 없음
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
+    Conflict:
+      description: 중복된 데이터 또는 이미 처리 중인 작업
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
+    Gone:
+      description: 인증 코드 또는 인증 토큰이 만료되었거나 이미 사용됨
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
+    ValidationError:
+      description: 요청값 검증 실패
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ValidationErrorResponse'
+
+    TooManyRequests:
+      description: 허용된 요청 횟수 초과
+      headers:
+        Retry-After:
+          description: 다시 요청할 수 있을 때까지 남은 시간(초)
+          schema:
+            type: integer
+          example: 86400
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/RateLimitErrorResponse'
+
+    InternalServerError:
+      description: 서버 내부 처리 실패
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
+    BadGateway:
+      description: 메일 서버 또는 소셜 공급자 통신 실패
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
+    ServiceUnavailable:
+      description: 필수 환경 설정이 없거나 외부 서비스를 사용할 수 없음
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
+  schemas:
+    HealthResponse:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          example: ok
+
+    CsrfTokenResponse:
+      type: object
+      required: [csrf_token, header_name]
+      properties:
+        csrf_token:
+          type: string
+          example: csrf-token-example
+        header_name:
+          type: string
+          example: X-XSRF-TOKEN
+
+    ErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error:
+          $ref: '#/components/schemas/ErrorDetail'
+
+    ErrorDetail:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+          example: RESOURCE_NOT_FOUND
+        message:
+          type: string
+          example: 요청한 정보를 찾을 수 없습니다.
+        trace_id:
+          type: string
+          nullable: true
+          example: req_01J5EXAMPLE
+
+    ValidationErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message, field_errors]
+          properties:
+            code:
+              type: string
+              example: VALIDATION_ERROR
+            message:
+              type: string
+              example: 입력값을 확인해 주세요.
+            field_errors:
+              type: array
+              items:
+                $ref: '#/components/schemas/FieldError'
+            trace_id:
+              type: string
+              nullable: true
+              example: req_01J5EXAMPLE
+
+    FieldError:
+      type: object
+      required: [field, reason]
+      properties:
+        field:
+          type: string
+          example: email
+        reason:
+          type: string
+          example: INVALID_FORMAT
+
+    RateLimitErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message, retry_after]
+          properties:
+            code:
+              type: string
+              example: RATE_LIMIT_EXCEEDED
+            message:
+              type: string
+              example: 요청 횟수를 초과했습니다.
+            retry_after:
+              type: integer
+              minimum: 1
+              example: 86400
+            trace_id:
+              type: string
+              nullable: true
+
+    SearchRequest:
+      type: object
+      required: [query]
+      properties:
+        query:
+          type: string
+          minLength: 1
+          maxLength: 300
+          example: 스쿼트할 때 무릎이 안으로 들어가는 이유
+        video_id:
+          type: string
+          nullable: true
+          description: 특정 YouTube 영상 안에서만 검색할 때 사용
+          example: abc123XYZ89
+        top_k:
+          type: integer
+          minimum: 1
+          maximum: 50
+          default: 10
+
+    SearchResponse:
+      type: object
+      required: [query, total_found, results]
+      properties:
+        query:
+          type: string
+          example: 스쿼트할 때 무릎이 안으로 들어가는 이유
+        total_found:
+          type: integer
+          minimum: 0
+          example: 1
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/SearchResult'
+
+    SearchResult:
+      type: object
+      required:
+        - video_pk
+        - video_id
+        - title
+        - text
+        - start_time
+        - end_time
+        - score
+        - youtube_url
+      properties:
+        video_pk:
+          type: integer
+          format: int64
+          description: 관계형 DB의 영상 기본키
+          example: 15
+        video_id:
+          type: string
+          description: YouTube 영상 식별자
+          example: abc123XYZ89
+        title:
+          type: string
+          example: 스쿼트 자세 설명
+        channel_name:
+          type: string
+          nullable: true
+          example: 운동 채널
+        thumbnail_url:
+          type: string
+          format: uri
+          nullable: true
+        text:
+          type: string
+          example: 무릎이 안으로 모이는 현상은 고관절 안정성과 관련이 있습니다.
+        start_time:
+          type: number
+          format: double
+          minimum: 0
+          example: 153.2
+        end_time:
+          type: number
+          format: double
+          minimum: 0
+          example: 166.7
+        score:
+          type: number
+          format: double
+          minimum: 0
+          maximum: 1
+          example: 0.8721
+        youtube_url:
+          type: string
+          format: uri
+          example: https://www.youtube.com/watch?v=abc123XYZ89&t=153s
+        duration:
+          type: number
+          format: double
+          minimum: 0
+          nullable: true
+          example: 240.5
+
+    AdminLoginRequest:
+      type: object
+      required: [username, password]
+      properties:
+        username:
+          type: string
+          minLength: 1
+          maxLength: 100
+          example: admin
+        password:
+          type: string
+          format: password
+          minLength: 1
+          maxLength: 200
+          example: AdminPassword!23
+
+    AdminTokenResponse:
+      type: object
+      required: [access_token, token_type, role, username]
+      properties:
+        access_token:
+          type: string
+          example: admin-session-token
+        token_type:
+          type: string
+          enum: [bearer]
+        role:
+          type: string
+          enum: [ADMIN]
+        username:
+          type: string
+          example: admin
+
+    AdminResponse:
+      type: object
+      required: [username, role]
+      properties:
+        username:
+          type: string
+          example: admin
+        role:
+          type: string
+          enum: [ADMIN]
+
+    AdminVideoListResponse:
+      type: object
+      required: [videos]
+      properties:
+        videos:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminVideoSummary'
+
+    AdminVideoSummary:
+      type: object
+      required: [video_pk, video_id, title]
+      properties:
+        video_pk:
+          type: integer
+          format: int64
+          example: 15
+        video_id:
+          type: string
+          description: YouTube 영상 식별자
+          example: abc123XYZ89
+        title:
+          type: string
+          example: 스쿼트 자세 설명
+        channel_name:
+          type: string
+          nullable: true
+          example: 운동 채널
+        thumbnail_url:
+          type: string
+          format: uri
+          nullable: true
+
+    SingleVideoCreateRequest:
+      type: object
+      required: [url, title]
+      properties:
+        url:
+          type: string
+          format: uri
+          example: https://www.youtube.com/watch?v=abc123XYZ89
+        title:
+          type: string
+          minLength: 1
+          maxLength: 255
+          example: 스쿼트 자세 설명
+
+    BatchVideoCreateRequest:
+      type: object
+      required: [videos]
+      properties:
+        videos:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/SingleVideoCreateRequest'
+
+    PlaylistCreateRequest:
+      type: object
+      required: [url]
+      properties:
+        url:
+          type: string
+          format: uri
+          example: https://www.youtube.com/playlist?list=PL123456789
+
+    JobStatus:
+      type: string
+      enum: [queued, processing, complete, failed]
+
+    JobAcceptedResponse:
+      type: object
+      required: [job_id, video_id, status]
+      properties:
+        job_id:
+          type: string
+          example: job_20260819_001
+        video_id:
+          type: string
+          example: abc123XYZ89
+        status:
+          $ref: '#/components/schemas/JobStatus'
+
+    QueuedVideoItem:
+      type: object
+      required: [video_id, title, status]
+      properties:
+        video_id:
+          type: string
+          example: abc123XYZ89
+        title:
+          type: string
+          example: 스쿼트
+        status:
+          $ref: '#/components/schemas/JobStatus'
+
+    SkippedVideoItem:
+      type: object
+      required: [video_id, reason]
+      properties:
+        video_id:
+          type: string
+          example: xyz789ABC12
+        reason:
+          type: string
+          example: already_registered
+
+    BatchJobAcceptedResponse:
+      type: object
+      required: [job_id, status, queued, skipped, total_queued]
+      properties:
+        job_id:
+          type: string
+          example: job_20260819_001
+        status:
+          $ref: '#/components/schemas/JobStatus'
+        queued:
+          type: array
+          items:
+            $ref: '#/components/schemas/QueuedVideoItem'
+        skipped:
+          type: array
+          items:
+            $ref: '#/components/schemas/SkippedVideoItem'
+        total_queued:
+          type: integer
+          minimum: 0
+          example: 1
+
+    PlaylistJobAcceptedResponse:
+      type: object
+      required: [job_id, playlist_id, status]
+      properties:
+        job_id:
+          type: string
+          example: playlist_job_001
+        playlist_id:
+          type: string
+          example: PL123456789
+        status:
+          $ref: '#/components/schemas/JobStatus'
+
+    SingleJobResponse:
+      type: object
+      required: [video_id, title, status]
+      properties:
+        video_id:
+          type: string
+          example: abc123XYZ89
+        title:
+          type: string
+          example: 스쿼트 자세 설명
+        status:
+          $ref: '#/components/schemas/JobStatus'
+        error:
+          type: string
+          nullable: true
+
+    ProgressJobResponse:
+      type: object
+      required:
+        - job_id
+        - status
+        - total
+        - processed
+        - completed
+        - failed
+        - progress
+      properties:
+        job_id:
+          type: string
+          example: job_20260819_001
+        status:
+          $ref: '#/components/schemas/JobStatus'
+        total:
+          type: integer
+          minimum: 0
+          example: 10
+        processed:
+          type: integer
+          minimum: 0
+          example: 4
+        completed:
+          type: integer
+          minimum: 0
+          example: 3
+        failed:
+          type: integer
+          minimum: 0
+          example: 1
+        progress:
+          type: integer
+          minimum: 0
+          maximum: 100
+          example: 40
+        remaining_seconds:
+          type: integer
+          minimum: 0
+          nullable: true
+          example: 120
+        current_title:
+          type: string
+          nullable: true
+          example: 현재 처리 중인 영상
+
+    PlaylistProgressJobResponse:
+      allOf:
+        - $ref: '#/components/schemas/ProgressJobResponse'
+        - type: object
+          required: [playlist_id]
+          properties:
+            playlist_id:
+              type: string
+              example: PL123456789
+
+    VerificationPurpose:
+      type: string
+      enum: [SIGNUP, PASSWORD_RESET]
+
+    EmailCodeSendRequest:
+      type: object
+      required: [email, purpose]
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 255
+          example: user@example.com
+        purpose:
+          $ref: '#/components/schemas/VerificationPurpose'
+
+    EmailCodeSendResponse:
+      type: object
+      required: [message, expires_in, resend_after]
+      properties:
+        message:
+          type: string
+          example: 인증 메일 요청을 접수했습니다.
+        expires_in:
+          type: integer
+          description: 인증 코드 유효시간(초)
+          example: 300
+        resend_after:
+          type: integer
+          description: 재전송 가능 시간(초)
+          example: 60
+
+    EmailCodeVerifyRequest:
+      type: object
+      required: [email, purpose, code]
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 255
+          example: user@example.com
+        purpose:
+          $ref: '#/components/schemas/VerificationPurpose'
+        code:
+          type: string
+          pattern: '^[0-9]{6}$'
+          example: '482193'
+
+    EmailCodeVerifyResponse:
+      type: object
+      required: [verification_token, expires_in]
+      properties:
+        verification_token:
+          type: string
+          example: verify_eyJ...example
+        expires_in:
+          type: integer
+          description: 인증 완료 토큰 유효시간(초)
+          example: 600
+
+    EmailSignupRequest:
+      type: object
+      required: [email, password, nickname, verification_token]
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 255
+          example: user@example.com
+        password:
+          type: string
+          format: password
+          minLength: 8
+          maxLength: 72
+          example: Password!23
+        nickname:
+          type: string
+          minLength: 2
+          maxLength: 50
+          example: 운동초보
+        verification_token:
+          type: string
+          example: verify_eyJ...example
+
+    EmailLoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 255
+          example: user@example.com
+        password:
+          type: string
+          format: password
+          minLength: 1
+          maxLength: 72
+          example: Password!23
+
+    EmailLoginResponse:
+      type: object
+      required:
+        - user_id
+        - auth_type
+        - email
+        - nickname
+        - access_token_expires_in
+      properties:
+        user_id:
+          type: integer
+          format: int64
+          example: 1
+        auth_type:
+          type: string
+          enum: [EMAIL]
+        email:
+          type: string
+          format: email
+          example: user@example.com
+        nickname:
+          type: string
+          example: 운동초보
+        profile_image_url:
+          type: string
+          format: uri
+          nullable: true
+        access_token_expires_in:
+          type: integer
+          description: Access Token 유효시간(초)
+          example: 1800
+
+    PasswordResetRequest:
+      type: object
+      required: [email, new_password, verification_token]
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 255
+          example: user@example.com
+        new_password:
+          type: string
+          format: password
+          minLength: 8
+          maxLength: 72
+          example: NewPassword!24
+        verification_token:
+          type: string
+          example: verify_eyJ...example
+
+    UserResponse:
+      type: object
+      required: [user_id, auth_type, nickname, status, created_at]
+      properties:
+        user_id:
+          type: integer
+          format: int64
+          example: 1
+        auth_type:
+          type: string
+          enum: [EMAIL, SOCIAL]
+        provider:
+          type: string
+          enum: [kakao, naver, google]
+          nullable: true
+          description: 소셜 사용자만 값이 존재함
+        email:
+          type: string
+          format: email
+          nullable: true
+        nickname:
+          type: string
+          example: 운동초보
+        profile_image_url:
+          type: string
+          format: uri
+          nullable: true
+        status:
+          type: string
+          enum: [ACTIVE, INACTIVE]
+        email_verified_at:
+          type: string
+          format: date-time
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+
+    SearchHistoryResponse:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/SearchHistoryItem'
+
+    SearchHistoryItem:
+      type: object
+      required: [history_id, query, searched_at]
+      properties:
+        history_id:
+          type: integer
+          format: int64
+          example: 10
+        query:
+          type: string
+          maxLength: 300
+          example: 스쿼트 무릎 자세
+        searched_at:
+          type: string
+          format: date-time
+          example: '2026-08-19T02:20:00Z'
+
+    FavoriteCreateRequest:
+      type: object
+      required: [video_pk]
+      properties:
+        video_pk:
+          type: integer
+          format: int64
+          minimum: 1
+          example: 15
+
+    FavoriteCreatedResponse:
+      type: object
+      required: [favorite_id, video_pk, created_at]
+      properties:
+        favorite_id:
+          type: integer
+          format: int64
+          example: 7
+        video_pk:
+          type: integer
+          format: int64
+          example: 15
+        created_at:
+          type: string
+          format: date-time
+          example: '2026-08-19T02:30:00Z'
+
+    FavoriteListResponse:
+      type: object
+      required:
+        - items
+        - page
+        - size
+        - total_elements
+        - total_pages
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/FavoriteItem'
+        page:
+          type: integer
+          minimum: 0
+          example: 0
+        size:
+          type: integer
+          minimum: 1
+          example: 20
+        total_elements:
+          type: integer
+          minimum: 0
+          example: 1
+        total_pages:
+          type: integer
+          minimum: 0
+          example: 1
+
+    FavoriteItem:
+      type: object
+      required:
+        - favorite_id
+        - video_pk
+        - video_id
+        - title
+        - created_at
+      properties:
+        favorite_id:
+          type: integer
+          format: int64
+          example: 7
+        video_pk:
+          type: integer
+          format: int64
+          example: 15
+        video_id:
+          type: string
+          description: YouTube 영상 식별자
+          example: abc123XYZ89
+        title:
+          type: string
+          example: 스쿼트 자세 설명
+        channel_name:
+          type: string
+          nullable: true
+          example: 운동 채널
+        thumbnail_url:
+          type: string
+          format: uri
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+          example: '2026-08-19T02:30:00Z'

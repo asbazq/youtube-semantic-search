@@ -1,0 +1,110 @@
+Project youtube_semantic_search {
+  database_type: 'MySQL'
+  Note: '운동 영상 자막 기반 의미 검색 서비스'
+}
+
+Enum auth_type {
+  EMAIL
+  SOCIAL
+}
+
+Enum user_status {
+  ACTIVE
+  INACTIVE
+}
+
+Enum verification_purpose {
+  SIGNUP
+  PASSWORD_RESET
+}
+
+Enum mail_send_status {
+  SUCCESS
+  FAILED
+}
+
+Table USERS [headercolor: #4F81BD] {
+  user_id bigint [pk, increment]
+  auth_type auth_type [not null]
+  provider varchar(20) [note: '소셜 사용자만 사용']
+  provider_user_id varchar(255) [note: '소셜 공급자 사용자 식별자']
+  email varchar(255) [unique, note: '소셜 사용자는 NULL 허용']
+  password_hash varchar(255) [note: '이메일 사용자만 사용']
+  email_verified_at datetime
+  nickname varchar(50) [not null]
+  profile_image_url varchar(500)
+  status user_status [not null, default: 'ACTIVE']
+  created_at datetime [not null, default: `CURRENT_TIMESTAMP`]
+  updated_at datetime [not null, default: `CURRENT_TIMESTAMP`]
+
+  indexes {
+    (provider, provider_user_id) [unique, name: 'uk_users_social_account']
+  }
+}
+
+Table EMAIL_VERIFICATIONS [headercolor: #70AD47] {
+  verification_id bigint [pk, increment]
+  email varchar(255) [not null]
+  purpose verification_purpose [not null]
+  code_hash varchar(255) [not null]
+  verification_token_hash varchar(255) [unique]
+  expires_at datetime [not null]
+  verified_at datetime
+  used_at datetime
+  attempt_count int [not null, default: 0]
+  created_at datetime [not null, default: `CURRENT_TIMESTAMP`]
+
+  indexes {
+    (email, purpose, created_at) [name: 'idx_verification_lookup']
+  }
+}
+
+Table EMAIL_SEND_LOGS [headercolor: #70AD47] {
+  send_log_id bigint [pk, increment]
+  email_key char(64) [not null, note: '정규화 이메일 HMAC-SHA256']
+  ip_hash char(64) [not null]
+  purpose verification_purpose [not null]
+  requested_at datetime [not null, default: `CURRENT_TIMESTAMP`]
+  send_status mail_send_status [not null]
+
+  indexes {
+    (email_key, requested_at) [name: 'idx_mail_limit_email']
+    (ip_hash, requested_at) [name: 'idx_mail_limit_ip']
+  }
+}
+
+Table VIDEOS [headercolor: #ED7D31] {
+  video_pk bigint [pk, increment]
+  video_id varchar(20) [not null, unique, note: 'YouTube 영상 ID']
+  title varchar(255) [not null]
+  channel_name varchar(255)
+  thumbnail_url varchar(500)
+  created_at datetime [not null, default: `CURRENT_TIMESTAMP`]
+}
+
+Table SEARCH_HISTORY [headercolor: #A5A5A5] {
+  history_id bigint [pk, increment]
+  user_id bigint [not null]
+  query varchar(300) [not null]
+  searched_at datetime [not null, default: `CURRENT_TIMESTAMP`]
+
+  indexes {
+    (user_id, searched_at) [name: 'idx_history_user_date']
+  }
+}
+
+Table FAVORITES [headercolor: #FFC000] {
+  favorite_id bigint [pk, increment]
+  user_id bigint [not null]
+  video_pk bigint [not null]
+  created_at datetime [not null, default: `CURRENT_TIMESTAMP`]
+
+  indexes {
+    (user_id, video_pk) [unique, name: 'uk_favorites_user_video']
+    (user_id, created_at) [name: 'idx_favorites_user_date']
+  }
+}
+
+Ref: SEARCH_HISTORY.user_id > USERS.user_id [delete: cascade]
+Ref: FAVORITES.user_id > USERS.user_id [delete: cascade]
+Ref: FAVORITES.video_pk > VIDEOS.video_pk [delete: cascade]
