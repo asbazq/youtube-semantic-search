@@ -37,12 +37,16 @@ python -m scripts.benchmark_chunk_length
 
 기존 영어 모델 `all-mpnet-base-v2`를 `paraphrase-multilingual-mpnet-base-v2`로 바꾼 커밋은 한국어를 포함한 다국어 문장의 의미 비교를 도입 이유로 설명합니다. 자막과 검색어에 같은 모델을 적용합니다. 새 모델 카드는 50개 언어와 768차원 벡터를 명시합니다. 도입 당시 MTEB를 선정에 사용했다는 기록은 확인되지 않았습니다. [교체 커밋](https://github.com/asbazq/youtube-semantic-search/commit/dba06ec6f322120c3232e744ebbdc48ab78a74c5) · [이전 모델 카드](https://huggingface.co/sentence-transformers/all-mpnet-base-v2) · [현재 모델 카드](https://huggingface.co/sentence-transformers/paraphrase-multilingual-mpnet-base-v2)
 
-MTEB 한국어 v2 리더보드에서 두 모델이 모두 평가된 과제를 비교했습니다. 표는 리더보드에 표시된 점수입니다. [MTEB 한국어 v2](https://mteb-leaderboard.hf.space/benchmark/MTEB-kor-v2)
+MTEB 한국어 v2에서 검색 과제별 점수를 비교했습니다. `—`는 리더보드에 해당 점수가 표시되지 않는다는 뜻입니다. [MTEB 한국어 v2](https://mteb-leaderboard.hf.space/benchmark/MTEB-kor-v2)
 
-| 과제 | 이전 영어 모델 | 현재 다국어 모델 |
-|---|---:|---:|
-| MIRACL 한국어 검색 | 3.15 | 30.01 |
-| SQuAD 한국어 검색 | 8.41 | 41.70 |
-| KLUE 문장 의미 유사도 | 24.59 | 79.93 |
+| 모델 | 파라미터 | Belebele 검색 | MIRACL 검색 | MultiLongDoc 검색 | SQuAD 한국어 검색 |
+|---|---:|---:|---:|---:|---:|
+| `all-mpnet-base-v2` · 이전 | 109M | 13.62 | 3.15 | 1.36 | 8.41 |
+| `paraphrase-multilingual-mpnet-base-v2` · 현재 | 278M | 78.54 | 30.01 | 13.15 | — |
+| `multilingual-e5-small` | 118M | 78.88 | 61.24* | 21.18 | 89.65 |
+| `multilingual-e5-base` | 278M | 84.22 | 62.27* | 23.13 | 88.97 |
+| `bge-m3` | 568M | 90.60 | — | — | 90.38 |
 
-검색 두 과제에서의 개선은 영어 모델에서 다국어 모델로 옮긴 결정에 근거를 더합니다. 같은 SQuAD 한국어 검색에서 `multilingual-e5-small`은 89.65를 기록했습니다. 위의 자막 벤치마크는 임베딩 모델을 고정하고 길이만 비교했으므로, 프로젝트 자막에서 후보 모델들의 우열은 아직 측정되지 않았습니다. [MTEB 한국어 v2](https://mteb-leaderboard.hf.space/benchmark/MTEB-kor-v2)
+별표는 리더보드가 해당 과제를 모델 학습에 사용한 것으로 표시한 점수입니다. 현재 모델의 41.70은 SIB200 군집화 점수입니다. [MTEB 한국어 v2](https://mteb-leaderboard.hf.space/benchmark/MTEB-kor-v2)
+
+현재 모델은 이전 영어 모델과 점수가 공통으로 있는 검색 과제 세 개 모두에서 더 높았습니다. E5 두 모델은 별표가 없는 공통 검색 과제인 Belebele과 MultiLongDoc에서 현재 모델보다 높았습니다. MTEB는 영어 모델에서 다국어 모델로 바꾼 결정에 근거를 더합니다. 위의 자막 벤치마크는 임베딩 모델을 고정하고 청크 길이를 비교했으므로, 프로젝트 자막에서 후보 모델들의 검색 품질은 아직 비교하지 않았습니다.
