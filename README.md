@@ -22,6 +22,8 @@
 
 ## 🧠 How It Works
 
+[자막 청크 길이와 임베딩 모델 평가](benchmarks/chunk-length-and-embedding-model.md)에서 25단어 설정의 비교 결과와 MTEB 한국어 점수를 확인할 수 있습니다.
+
 ![image](https://github.com/user-attachments/assets/f459959e-cc4a-4dd8-a96a-f650ba950ec6)
 ---
 
